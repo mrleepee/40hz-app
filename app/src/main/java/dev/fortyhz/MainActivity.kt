@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private lateinit var openLight: Button
     private val prefs by lazy { getSharedPreferences("fortyhz", MODE_PRIVATE) }
     private var debugExtras = Bundle()
+    private var testAck = false
+    /** The photosensitivity warning is shown once; acceptance is one persisted flag, never reset. */
+    private val warningAccepted get() = testAck || prefs.getBoolean(PREF_ACK, false)
     private val ui = Handler(Looper.getMainLooper())
 
     private val carrierMin = 400
@@ -79,8 +82,9 @@ class MainActivity : Activity() {
         if (i.hasExtra("light")) lightSw.isChecked = i.getBooleanExtra("light", false)
         i.getStringExtra("palette")?.let { k -> paletteGroup.check(PALETTE_IDS[Palette.of(k).ordinal]) }
         i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
-        // adb-only test hook: the person running adb accepts the warning for themselves
-        if (i.getBooleanExtra("ackwarning", false)) prefs.edit().putBoolean(PREF_ACK, true).apply()
+        // adb-only test hook: skip the warning for this launch only; never written to prefs,
+        // so automated runs don't change what the phone's owner has or hasn't accepted.
+        if (i.getBooleanExtra("ackwarning", false)) testAck = true
         debugExtras = Bundle().apply {
             putBoolean(ToneService.EXTRA_FORCE_WAVEFORM, i.getBooleanExtra("forcewave", false))
             putBoolean(ToneService.EXTRA_PROBE, i.getBooleanExtra("probe", false))
@@ -110,7 +114,7 @@ class MainActivity : Activity() {
 
     private fun start() {
         if (!soundSw.isChecked && !lightSw.isChecked && !vibeSw.isChecked) { status.text = "Turn on sound, light or vibration"; return }
-        if (lightSw.isChecked && !prefs.getBoolean(PREF_ACK, false)) { showWarning { start() }; return }
+        if (lightSw.isChecked && !warningAccepted) { showWarning { start() }; return }
         val minutes = minutesField.text.toString().toDoubleOrNull()?.takeIf { it > 0 } ?: 30.0
         startForegroundService(ToneService.intent(this, ToneService.ACTION_START)
             .putExtra(ToneService.EXTRA_MODE, mode)
@@ -173,7 +177,7 @@ class MainActivity : Activity() {
         vibeSw = sw("Vibration", false).also { root.addView(it); it.setOnCheckedChangeListener { _, _ -> pushUpdate() } }
         lightSw = sw("Light (screen)", false).also { root.addView(it) }
         lightSw.setOnCheckedChangeListener { _, on ->
-            if (on && !prefs.getBoolean(PREF_ACK, false)) showWarning { }
+            if (on && !warningAccepted) showWarning { }
             lightModeGroup.visibility = if (on) View.VISIBLE else View.GONE
             maxBright.visibility = lightModeGroup.visibility
             paletteGroup.visibility = lightModeGroup.visibility
