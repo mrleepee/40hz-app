@@ -22,6 +22,7 @@ class YantraView(ctx: Context) : View(ctx) {
 
     var mode = LightMode.FLASH
     private var presentNanos = 0L
+    private var drawPhase = Double.NaN
     private var t0 = 0L
     var lastPhase = Double.NaN; private set
 
@@ -38,10 +39,11 @@ class YantraView(ctx: Context) : View(ctx) {
 
     init { buildPaths() }
 
-    /** Called once per display frame with that frame's expected presentation time. */
-    fun frame(expectedPresentNanos: Long) {
+    /** Called once per display frame with its expected presentation time and the 40 Hz phase to show. */
+    fun frame(expectedPresentNanos: Long, phase: Double) {
         if (t0 == 0L) t0 = expectedPresentNanos
         presentNanos = expectedPresentNanos
+        drawPhase = phase
         invalidate()
     }
 
@@ -91,9 +93,9 @@ class YantraView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         val t = (presentNanos - t0) / 1e9
-        val phase = StimClock.phaseAt(presentNanos)
+        val phase = drawPhase
         lastPhase = phase
-        val level = LightDrive.level(phase)
+        val level = LightDrive.levelFor(mode, phase)
 
         // Slow hue drift around orange; B is always the complement.
         val hue = 28f + 14f * sin(2 * PI * t / 60).toFloat()

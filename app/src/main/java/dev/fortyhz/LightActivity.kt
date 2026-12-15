@@ -19,17 +19,20 @@ import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
- * Full-screen 40 Hz light. Each display frame asks Choreographer for its expected
- * presentation time and draws the 40 Hz phase the audio clock will be at then, so light
- * and sound are locked to the same clock. Requests 120 Hz, where one 40 Hz cycle is
- * exactly 3 frames.
+ * Full-screen 40 Hz light. Requests 120 Hz. When the display runs at a whole multiple of
+ * 40 Hz (e.g. 120 Hz: 3 frames per cycle), the display's vsync grid becomes the master clock:
+ * frame n shows phase (n mod 3)/3, so every cycle is the same three frames, and the audio
+ * thread steers sound and vibration onto that grid (published via [StimClock.display]).
+ * The real panel runs at ~120.18 Hz, so the stimulus is then ~40.06 Hz.
+ * On other refresh rates the audio clock stays master and each frame shows the phase the
+ * audio will be at when that frame reaches the screen.
  */
 class LightActivity : Activity() {
 
     companion object {
-        const val EXTRA_LIGHT_MODE = "lightmode" // flash | swap | gentle
+        const val EXTRA_LIGHT_MODE = "lightmode" // flash | strobe | swap | gentle
         const val EXTRA_MAX_BRIGHTNESS = "maxbright"
-        fun parseMode(s: String?) = when (s) { "swap" -> LightMode.SWAP; "gentle" -> LightMode.GENTLE; else -> LightMode.FLASH }
+        fun parseMode(s: String?) = when (s) { "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP; "gentle" -> LightMode.GENTLE; else -> LightMode.FLASH }
     }
 
     private lateinit var yantra: YantraView
@@ -38,6 +41,13 @@ class LightActivity : Activity() {
     private val choreographer by lazy { Choreographer.getInstance() }
     private var active = false
     private var targetHz = 120f
+    private var framesPerCycle = 0      // > 0 when the display grid is master
+    private var gridT0 = 0L
+    private var gridPeriod = 0.0        // ns, refined from presentation times
+    private var gridN = 0L
+    private val cycleLevels = DoubleArray(8); private var cycleLen = 0
+    private var refPattern: List<Long>? = null
+    private var nCycles = 0; private var nSame = 0; private var nOdd = 0
 
     // stats
     private var lastFrameTime = 0L
@@ -63,6 +73,8 @@ class LightActivity : Activity() {
             lp.preferredRefreshRate = best.refreshRate
             targetHz = best.refreshRate
         }
+        val fpc = Math.round(targetHz / 40f)
+        framesPerCycle = if (fpc >= 2 && abs(targetHz / 40f - fpc) < 0.02f) fpc else 0
 
         yantra = YantraView(this).apply { mode = parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE)) }
         if (Build.VERSION.SDK_INT >= 35) yantra.requestedFrameRate = targetHz
@@ -103,6 +115,7 @@ class LightActivity : Activity() {
     override fun onResume() {
         super.onResume()
         active = true
+        gridT0 = 0L; refPattern = null; cycleLen = 0
         statStart = 0L; lastFrameTime = 0L
         choreographer.postVsyncCallback(vsync)
     }
@@ -110,6 +123,7 @@ class LightActivity : Activity() {
     override fun onPause() {
         super.onPause()
         active = false
+        StimClock.display = null
         choreographer.removeVsyncCallback(vsync)
     }
 
@@ -117,9 +131,15 @@ class LightActivity : Activity() {
         override fun onVsync(data: Choreographer.FrameData) {
             if (!active) return
             if (!ToneService.running) { finish(); return }
+            if (framesPerCycle > 0 && abs(display.refreshRate - targetHz) > 1f) {
+                Log.w(ToneService.TAG, "display at ${display.refreshRate} Hz, not $targetHz: audio clock stays master")
+                framesPerCycle = 0; StimClock.display = null
+            }
             val present = data.preferredFrameTimeline.expectedPresentationTimeNanos
-            yantra.frame(present)
+            val phase = if (framesPerCycle > 0) gridPhase(present) else StimClock.phaseAt(present)
+            yantra.frame(present, phase)
             record(data.frameTimeNanos, present)
+            if (framesPerCycle > 0) checkPattern(LightDrive.levelFor(yantra.mode, phase))
             if (overlay.visibility == android.view.View.VISIBLE && nFrames % 15 == 0) {
                 val s = ToneService.remainingMs / 1000
                 info.text = String.format("%d:%02d left · display %.0f Hz · vibration: %s",
@@ -133,6 +153,31 @@ class LightActivity : Activity() {
      * Frame-interval and phase statistics. With 120 Hz locked to a 40 Hz clock, the
      * phase must advance exactly 1/3 cycle (8.333 ms) per frame; "stepErr" is the deviation.
      */
+    /** Phase for the frame presented at [present] on the display grid; publishes the grid. */
+    private fun gridPhase(present: Long): Double {
+        val nominal = 1e9 / display.refreshRate
+        if (gridT0 == 0L) { gridT0 = present; gridPeriod = nominal; gridN = 0 }
+        gridN = Math.round((present - gridT0) / gridPeriod)
+        if (gridN >= 240) gridPeriod = (present - gridT0).toDouble() / gridN // presentation times sit on the vsync grid
+        if (gridN % 60 == 0L || StimClock.display == null)
+            StimClock.display = StimClock.Display(gridT0, gridPeriod, framesPerCycle)
+        return (gridN % framesPerCycle).toDouble() / framesPerCycle
+    }
+
+    /** Every 40 Hz cycle should show the same levels; count cycles that differ or have dropped frames. */
+    private fun checkPattern(level: Double) {
+        val k = (gridN % framesPerCycle).toInt()
+        if (k == 0 && cycleLen > 0) {
+            val pat = (0 until cycleLen).map { Math.round(cycleLevels[it] * 1000) }
+            nCycles++
+            if (cycleLen != framesPerCycle) nOdd++
+            else if (refPattern == null) refPattern = pat
+            else if (pat == refPattern) nSame++
+            cycleLen = 0
+        }
+        if (cycleLen < cycleLevels.size) cycleLevels[cycleLen++] = level
+    }
+
     private var dumped = 0
     private fun record(frameTime: Long, present: Long) {
         val phase = StimClock.phaseAt(present)
@@ -162,9 +207,13 @@ class LightActivity : Activity() {
             val stepSd = if (nSteps > 0) sqrt((sumStepErr2 / nSteps - (sumStepErr / nSteps).let { it * it }).coerceAtLeast(0.0)) else Double.NaN
             Log.i(ToneService.TAG, String.format(java.util.Locale.US,
                 "light: display=%.2f Hz requested=%.0f mode=%s frames=%d meanInterval=%.3f ms (sd %.3f) -> %.2f fps late=%d " +
-                    "phaseStepErr mean=%.3f sd=%.3f max=%.3f ms phaseNow=%.3f presentLead=%.1f ms",
+                    "phaseStepErr mean=%.3f sd=%.3f max=%.3f ms phaseNow=%.3f presentLead=%.1f ms " +
+                    "master=%s cycles=%d identical=%d droppedFrameCycles=%d pattern=%s",
                 display.refreshRate, targetHz, yantra.mode, nFrames, mean, sd, 1000 / mean, nLate,
-                sumStepErr / maxOf(nSteps, 1), stepSd, maxStepErr, phase, (present - frameTime) / 1e6))
+                sumStepErr / maxOf(nSteps, 1), stepSd, maxStepErr, phase, (present - frameTime) / 1e6,
+                if (framesPerCycle > 0) String.format(java.util.Locale.US, "display(%.4f Hz)", 1e9 / (gridPeriod * framesPerCycle)) else "audio",
+                nCycles, nSame, nOdd, refPattern?.joinToString("/") { (it / 1000.0).toString() } ?: "-"))
+            nCycles = 0; nSame = 0; nOdd = 0
             statStart = frameTime; nFrames = 0; nLate = 0; sumInt = 0.0; sumInt2 = 0.0
             nSteps = 0; sumStepErr = 0.0; sumStepErr2 = 0.0; maxStepErr = 0.0
         }

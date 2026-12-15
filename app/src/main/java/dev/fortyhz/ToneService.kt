@@ -175,6 +175,19 @@ class ToneService : Service() {
         val ts = AudioTimestamp()
         var firstTs: Pair<Long, Long>? = null
         var lastLog = 0L
+        // Phase history of generated chunks, to know which phase the output is presenting.
+        val hFrame = LongArray(64); val hPhase = DoubleArray(64); val hRate = DoubleArray(64); var hN = 0
+        fun phaseAtFrame(f: Long): Pair<Double, Double>? {
+            for (j in 0 until minOf(hN, 64)) {
+                val k = (hN - 1 - j) % 64
+                if (hFrame[k] <= f) return FortyHzGenerator.frac(hPhase[k] + (f - hFrame[k]) * hRate[k] / SAMPLE_RATE) to hRate[k]
+            }
+            return null
+        }
+        // Display-follow loop state
+        var following = false
+        var holdUntilFrame = 0L
+        var errN = 0; var errSum = 0.0; var errMax = 0.0
         var gain = 0f; var sGain = 0f; var hGain = 0f
         val ramp = 1f / (0.02f * SAMPLE_RATE) // 20 ms fades
         fun toward(v: Float, target: Float) = if (v < target) minOf(target, v + ramp) else maxOf(target, v - ramp)
@@ -182,6 +195,7 @@ class ToneService : Service() {
         try {
             while (gen.frame < totalFrames) {
                 val stopping = stopRequested
+                hFrame[hN % 64] = gen.frame; hPhase[hN % 64] = gen.phase; hRate[hN % 64] = gen.rateHz; hN++
                 gen.fill(audio, chunk, haptic)
                 val sTarget = if (soundOn) volume else 0f
                 val hTarget = if (vibeOn) 1f else 0f
@@ -207,7 +221,34 @@ class ToneService : Service() {
 
                 if (track.getTimestamp(ts)) {
                     val played = frameBase + ts.framePosition
-                    StimClock.update(played, ts.nanoTime)
+                    val pr = phaseAtFrame(played)
+                    if (pr != null) {
+                        StimClock.update(ts.nanoTime, pr.first, pr.second)
+                        // Follow the display when the light screen is master: steer the
+                        // generator so the phase presented now matches the display grid.
+                        val d = StimClock.display
+                        if (d != null) {
+                            val err = FortyHzGenerator.frac(d.phaseAt(ts.nanoTime) - pr.first + 0.5) - 0.5 // cycles
+                            if (!following) {
+                                following = true
+                                gen.rateHz = d.rateHz
+                                gen.fill(FloatArray(0), 0) // switch generator to follow mode
+                                gen.nudgePhase(err)
+                                holdUntilFrame = gen.frame
+                                Log.i(TAG, String.format(java.util.Locale.US,
+                                    "follow display: rate=%.4f Hz, initial jump %.2f ms", d.rateHz, err * 1000 / d.rateHz))
+                            } else if (played > holdUntilFrame) {
+                                // proportional correction, at most +-0.2 Hz; time constant ~1 s
+                                gen.rateHz = d.rateHz + (err * 1.0).coerceIn(-0.2, 0.2)
+                                val ms = err * 1000 / d.rateHz
+                                errN++; errSum += kotlin.math.abs(ms); errMax = maxOf(errMax, kotlin.math.abs(ms))
+                            }
+                        } else if (following) {
+                            following = false
+                            gen.rateHz = StimClock.STIM_HZ.toDouble()
+                            Log.i(TAG, "light closed: back to exact 40 Hz audio clock")
+                        }
+                    }
                     if (firstTs == null && ts.framePosition > SAMPLE_RATE) firstTs = played to ts.nanoTime
                     val now = System.nanoTime()
                     val f0 = firstTs
@@ -215,8 +256,11 @@ class ToneService : Service() {
                         lastLog = now
                         val rate = (played - f0.first) * 1e9 / (ts.nanoTime - f0.second)
                         Log.i(TAG, String.format(java.util.Locale.US,
-                            "timing: written=%d played=%d measuredRate=%.3f Hz -> stim=%.5f Hz underruns=%d",
-                            gen.frame, played, rate, rate * StimClock.STIM_HZ / SAMPLE_RATE, track.underrunCount))
+                            "timing: written=%d played=%d outputRate=%.3f Hz stim=%.5f Hz master=%s lockErr mean=%.3f max=%.3f ms underruns=%d",
+                            gen.frame, played, rate, gen.rateHz * rate / SAMPLE_RATE,
+                            if (following) "display" else "audio", if (errN > 0) errSum / errN else Double.NaN,
+                            if (errN > 0) errMax else Double.NaN, track.underrunCount))
+                        errN = 0; errSum = 0.0; errMax = 0.0
                     }
                 }
             }

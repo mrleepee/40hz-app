@@ -4,7 +4,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
 
-enum class LightMode { FLASH, SWAP, GENTLE }
+enum class LightMode { FLASH, STROBE, SWAP, GENTLE }
 
 /** Pure colour and modulation maths for the light screen (unit-tested on the JVM). */
 object LightDrive {
@@ -15,6 +15,18 @@ object LightDrive {
      * sampling offset, so the drive doesn't depend on how display and audio vsyncs line up.
      */
     fun level(phase: Double): Double = if (phase.isNaN()) 1.0 else 0.5 + 0.5 * cos(2 * PI * phase)
+
+    /**
+     * Hard on/off: on for the third of the cycle centred on the peak (phase 0). At 120 Hz
+     * that is exactly one frame on, two frames off.
+     */
+    fun strobe(phase: Double): Double {
+        if (phase.isNaN()) return 1.0
+        val p = FortyHzGenerator.frac(phase + 1.0 / 6)
+        return if (p < 1.0 / 3) 1.0 else 0.0
+    }
+
+    fun levelFor(mode: LightMode, phase: Double) = if (mode == LightMode.STROBE) strobe(phase) else level(phase)
 
     fun toLinear(c: Int): Double { val v = c / 255.0; return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4) }
     fun toSrgb(l: Double): Int {
@@ -47,6 +59,8 @@ object LightDrive {
     fun frameColours(mode: LightMode, a: Lin, b: Lin, level: Double): Pair<Lin, Lin> = when (mode) {
         // luminance flicker: whole pattern between full and 4 % brightness
         LightMode.FLASH -> { val k = 0.04 + 0.96 * level; a.scale(k) to b.scale(k) }
+        // same, but the level is a hard 0/1 (see [strobe])
+        LightMode.STROBE -> { val k = 0.02 + 0.98 * level; a.scale(k) to b.scale(k) }
         // colour swap: A and B exchange places every half cycle
         LightMode.SWAP -> b.mix(a, level) to a.mix(b, level)
         // same swap with luminance-matched colours: mostly a chromatic flicker

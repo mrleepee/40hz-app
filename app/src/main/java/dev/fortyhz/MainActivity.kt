@@ -49,7 +49,7 @@ class MainActivity : Activity() {
     private val mode get() = if (modeGroup.checkedRadioButtonId == R_CLICK) "click" else "am"
     private val carrier get() = (carrierMin + carrierBar.progress).toDouble()
     private val volume get() = volumeBar.progress / 100f
-    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_SWAP -> "swap"; R_GENTLE -> "gentle"; else -> "flash" }
+    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_STROBE -> "strobe"; R_SWAP -> "swap"; R_GENTLE -> "gentle"; else -> "flash" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
         if (i.hasExtra("sound")) soundSw.isChecked = i.getBooleanExtra("sound", true)
         if (i.hasExtra("vibe")) vibeSw.isChecked = i.getBooleanExtra("vibe", false)
         if (i.hasExtra("light")) lightSw.isChecked = i.getBooleanExtra("light", false)
-        i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
+        i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
         // adb-only test hook: the person running adb accepts the warning for themselves
         if (i.getBooleanExtra("ackwarning", false)) prefs.edit().putBoolean(PREF_ACK, true).apply()
         debugExtras = Bundle().apply {
@@ -177,7 +177,8 @@ class MainActivity : Activity() {
         lightModeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
             addView(RadioButton(this@MainActivity).apply { id = R_FLASH; text = "Flash" })
-            addView(RadioButton(this@MainActivity).apply { id = R_SWAP; text = "Colour swap" })
+            addView(RadioButton(this@MainActivity).apply { id = R_STROBE; text = "Strobe" })
+            addView(RadioButton(this@MainActivity).apply { id = R_SWAP; text = "Swap" })
             addView(RadioButton(this@MainActivity).apply { id = R_GENTLE; text = "Gentle" })
             check(R_FLASH)
         }
@@ -251,6 +252,7 @@ class MainActivity : Activity() {
         private val R_AM = View.generateViewId()
         private val R_CLICK = View.generateViewId()
         private val R_FLASH = View.generateViewId()
+        private val R_STROBE = View.generateViewId()
         private val R_SWAP = View.generateViewId()
         private val R_GENTLE = View.generateViewId()
         private const val PREF_ACK = "seizure_warning_accepted"
