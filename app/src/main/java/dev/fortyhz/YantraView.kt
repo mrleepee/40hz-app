@@ -15,12 +15,13 @@ import kotlin.math.sqrt
 /**
  * Generative yantra: interlocking up/down triangles inside a circle, two lotus rings,
  * a gated square (bhupura) and rotating outer aura rings. Upward shapes are colour A
- * (orange), downward shapes colour B (blue). The 40 Hz drive comes from [LightDrive];
+ * (e.g. orange), downward shapes colour B (e.g. blue), from the chosen [Palette]. The 40 Hz drive comes from [LightDrive];
  * slow rotation, breathing and hue drift sit on top, at well under 1 Hz.
  */
 class YantraView(ctx: Context) : View(ctx) {
 
     var mode = LightMode.FLASH
+    var palette = Palette.ORANGE_BLUE
     private var presentNanos = 0L
     private var drawPhase = Double.NaN
     private var t0 = 0L
@@ -35,7 +36,6 @@ class YantraView(ctx: Context) : View(ctx) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val aura = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val hsv = FloatArray(3)
 
     init { buildPaths() }
 
@@ -97,12 +97,7 @@ class YantraView(ctx: Context) : View(ctx) {
         lastPhase = phase
         val level = LightDrive.levelFor(mode, phase)
 
-        // Slow hue drift around orange; B is always the complement.
-        val hue = 28f + 14f * sin(2 * PI * t / 60).toFloat()
-        hsv[0] = hue; hsv[1] = 0.92f; hsv[2] = 1f
-        val baseA = LightDrive.Lin.of(Color.HSVToColor(hsv))
-        hsv[0] = (hue + 180f) % 360f
-        val baseB = LightDrive.Lin.of(Color.HSVToColor(hsv))
+        val (baseA, baseB) = LightDrive.baseColours(palette, t) // complementary pair, slow hue drift
         val (a, b) = LightDrive.frameColours(mode, baseA, baseB, level)
         val ca = a.argb(); val cb = b.argb()
 

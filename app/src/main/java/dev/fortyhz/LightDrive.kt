@@ -3,8 +3,23 @@ package dev.fortyhz
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.sin
 
 enum class LightMode { FLASH, STROBE, SWAP, GENTLE }
+
+/**
+ * Colour pairs in the painter's (RYB) sense. A colours the upward shapes, B the downward ones.
+ * Hues in degrees on the HSV wheel; both drift together by up to +-[drift] over a minute.
+ */
+enum class Palette(val label: String, val key: String, val hueA: Float, val hueB: Float, val drift: Float) {
+    ORANGE_BLUE("Orange / Blue", "orange_blue", 28f, 208f, 14f),
+    PURPLE_YELLOW("Purple / Yellow", "purple_yellow", 52f, 278f, 8f),
+    RED_GREEN("Red / Green", "red_green", 0f, 130f, 8f);
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: ORANGE_BLUE
+    }
+}
 
 /** Pure colour and modulation maths for the light screen (unit-tested on the JVM). */
 object LightDrive {
@@ -44,6 +59,23 @@ object LightDrive {
         companion object {
             fun of(argb: Int) = Lin(toLinear((argb shr 16) and 255), toLinear((argb shr 8) and 255), toLinear(argb and 255))
         }
+    }
+
+    /** HSV (h in degrees, s and v in 0..1) to opaque ARGB, same maths as android.graphics.Color.HSVToColor. */
+    fun hsvToArgb(h: Float, s: Float, v: Float): Int {
+        val hh = ((h % 360f) + 360f) % 360f / 60f
+        val i = hh.toInt(); val f = hh - i
+        val p = v * (1 - s); val q = v * (1 - s * f); val t = v * (1 - s * (1 - f))
+        val (r, g, b) = when (i) { 0 -> Triple(v, t, p); 1 -> Triple(q, v, p); 2 -> Triple(p, v, t)
+            3 -> Triple(p, q, v); 4 -> Triple(t, p, v); else -> Triple(v, p, q) }
+        fun c(x: Float) = (x * 255 + 0.5f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (c(r) shl 16) or (c(g) shl 8) or c(b)
+    }
+
+    /** The palette's two base colours at [seconds] into the session, with the slow hue drift. */
+    fun baseColours(palette: Palette, seconds: Double): Pair<Lin, Lin> {
+        val d = palette.drift * sin(2 * PI * seconds / 60).toFloat()
+        return Lin.of(hsvToArgb(palette.hueA + d, 0.92f, 1f)) to Lin.of(hsvToArgb(palette.hueB + d, 0.92f, 1f))
     }
 
     /** Scale the brighter of two colours down so both have the same luminance. */

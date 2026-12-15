@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var vibeSw: Switch
     private lateinit var lightModeGroup: RadioGroup
     private lateinit var maxBright: CheckBox
+    private lateinit var paletteGroup: RadioGroup
     private lateinit var openLight: Button
     private val prefs by lazy { getSharedPreferences("fortyhz", MODE_PRIVATE) }
     private var debugExtras = Bundle()
@@ -76,6 +77,7 @@ class MainActivity : Activity() {
         if (i.hasExtra("sound")) soundSw.isChecked = i.getBooleanExtra("sound", true)
         if (i.hasExtra("vibe")) vibeSw.isChecked = i.getBooleanExtra("vibe", false)
         if (i.hasExtra("light")) lightSw.isChecked = i.getBooleanExtra("light", false)
+        i.getStringExtra("palette")?.let { k -> paletteGroup.check(PALETTE_IDS[Palette.of(k).ordinal]) }
         i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
         // adb-only test hook: the person running adb accepts the warning for themselves
         if (i.getBooleanExtra("ackwarning", false)) prefs.edit().putBoolean(PREF_ACK, true).apply()
@@ -134,7 +136,8 @@ class MainActivity : Activity() {
             .setMessage("The light mode flickers at 40 Hz. Flickering light can trigger seizures in people with " +
                 "photosensitive epilepsy, including people who have never had a seizure before.\n\n" +
                 "Do not use it if you or a close family member has epilepsy or a seizure history, or if you have " +
-                "migraines triggered by light. Stop at once if you feel dizzy, sick, notice twitching, altered vision " +
+                "migraines triggered by light. Flashing red is the most likely colour to provoke a seizure, so take " +
+                "extra care with the Red/Green palette. Stop at once if you feel dizzy, sick, notice twitching, altered vision " +
                 "or disorientation.\n\nUse it in a lit room, at arm's length, and don't stare at it for long at first.")
             .setPositiveButton("I understand") { _, _ -> prefs.edit().putBoolean(PREF_ACK, true).apply(); onAccept() }
             .setNegativeButton("Cancel") { _, _ -> lightSw.isChecked = false }
@@ -173,6 +176,7 @@ class MainActivity : Activity() {
             if (on && !prefs.getBoolean(PREF_ACK, false)) showWarning { }
             lightModeGroup.visibility = if (on) View.VISIBLE else View.GONE
             maxBright.visibility = lightModeGroup.visibility
+            paletteGroup.visibility = lightModeGroup.visibility
         }
         lightModeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
@@ -183,6 +187,19 @@ class MainActivity : Activity() {
             check(R_FLASH)
         }
         root.addView(lightModeGroup)
+        paletteGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
+            val saved = Palette.of(prefs.getString(LightActivity.PREF_PALETTE, null))
+            Palette.entries.forEach { p ->
+                addView(RadioButton(this@MainActivity).apply { id = PALETTE_IDS[p.ordinal]; text = p.label.replace(" / ", "/") })
+            }
+            check(PALETTE_IDS[saved.ordinal])
+            setOnCheckedChangeListener { _, id ->
+                val p = Palette.entries[PALETTE_IDS.indexOf(id)]
+                prefs.edit().putString(LightActivity.PREF_PALETTE, p.key).apply()
+            }
+        }
+        root.addView(paletteGroup)
         maxBright = CheckBox(this).apply { text = "Max brightness during light"; isChecked = true; visibility = View.GONE }
         root.addView(maxBright)
 
@@ -255,6 +272,7 @@ class MainActivity : Activity() {
         private val R_STROBE = View.generateViewId()
         private val R_SWAP = View.generateViewId()
         private val R_GENTLE = View.generateViewId()
+        private val PALETTE_IDS = Palette.entries.map { View.generateViewId() }
         private const val PREF_ACK = "seizure_warning_accepted"
     }
 }

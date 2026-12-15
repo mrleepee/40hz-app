@@ -32,6 +32,7 @@ class LightActivity : Activity() {
     companion object {
         const val EXTRA_LIGHT_MODE = "lightmode" // flash | strobe | swap | gentle
         const val EXTRA_MAX_BRIGHTNESS = "maxbright"
+        const val PREF_PALETTE = "palette"
         fun parseMode(s: String?) = when (s) { "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP; "gentle" -> LightMode.GENTLE; else -> LightMode.FLASH }
     }
 
@@ -76,10 +77,22 @@ class LightActivity : Activity() {
         val fpc = Math.round(targetHz / 40f)
         framesPerCycle = if (fpc >= 2 && abs(targetHz / 40f - fpc) < 0.02f) fpc else 0
 
-        yantra = YantraView(this).apply { mode = parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE)) }
+        val prefs = getSharedPreferences("fortyhz", MODE_PRIVATE)
+        yantra = YantraView(this).apply {
+            mode = parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE))
+            palette = Palette.of(prefs.getString(PREF_PALETTE, null))
+        }
         if (Build.VERSION.SDK_INT >= 35) yantra.requestedFrameRate = targetHz
 
         info = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER }
+        val paletteBtn = Button(this).apply {
+            text = yantra.palette.label
+            setOnClickListener {
+                yantra.palette = Palette.entries[(yantra.palette.ordinal + 1) % Palette.entries.size]
+                text = yantra.palette.label
+                prefs.edit().putString(PREF_PALETTE, yantra.palette.key).apply()
+            }
+        }
         val modeBtn = Button(this).apply {
             text = "Mode: ${yantra.mode.name.lowercase()}"
             setOnClickListener {
@@ -95,7 +108,7 @@ class LightActivity : Activity() {
         overlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setBackgroundColor(0xCC000000.toInt()); setPadding(48, 48, 48, 48)
-            addView(info); addView(modeBtn); addView(close); addView(stop)
+            addView(info); addView(modeBtn); addView(paletteBtn); addView(close); addView(stop)
             visibility = android.view.View.GONE
         }
         val root = FrameLayout(this)
