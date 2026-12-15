@@ -1,10 +1,12 @@
 # 40 Hz
 
-Android app (Kotlin, no external deps) that plays 40 Hz auditory stimulation.
+Android app (Kotlin, no external deps) for 40 Hz sensory stimulation: sound, light and vibration, each switchable, all locked to one clock (the audio output).
 
 - Modes: AM tone (carrier 400–1000 Hz, 100% sine-envelope modulation at 40 Hz) or click train (1 ms single-cycle 1 kHz click every 25 ms).
 - Audio is generated sample by sample at 48 kHz: one 40 Hz cycle = exactly 1200 frames, timed by the frame counter, not by timers.
-- Plays from a foreground service, so it keeps going with the screen off. Session timer defaults to 30 min.
+- Plays from a foreground service, so sound and vibration keep going with the screen off. Session timer defaults to 30 min.
+- Light: full-screen yantra (interlocking orange/blue triangles, lotus rings, gated square, outward ripples). Requests 120 Hz so one 40 Hz cycle is exactly 3 frames. Each frame draws the 40 Hz phase that the audio clock will be at when that frame reaches the screen (Choreographer expected presentation time). Modes: flash (luminance), colour swap, gentle (luminance-matched orange/blue). A photosensitivity warning must be accepted before light is first used.
+- Vibration: haptic-coupled audio (a haptic channel in the same AudioTrack), so it is sample-locked to the sound: 12.5 ms bursts of 160 Hz every 25 ms. Falls back to a vibrator waveform on phones without haptic playback (not truly 40 Hz on the Pixel 9; see below).
 
 ## Build and install
 
@@ -20,4 +22,16 @@ adb shell am start -n dev.fortyhz/.MainActivity --ez autostart true --es mode am
 adb logcat -s FortyHz
 ```
 
+Extra test flags for that intent: `--ez sound true|false --ez vibe true|false --ez light true|false --es lightmode flash|swap|gentle --ez probe true` (accelerometer measurement of the vibration) `--ez forcewave true` (use the vibrator-waveform fallback) `--ez ackwarning true` (accept the photosensitivity warning for yourself).
+
 The `timing:` lines report the rate at which the output actually consumes frames (from `AudioTrack.getTimestamp`) and the resulting stimulation frequency.
+
+`light:` lines give the display rate, frame intervals and how far each frame's 40 Hz phase step deviates from exactly 1/3 cycle. `vibe probe:` lines give the vibration's 40 Hz pulse depth, its frequency and its lag behind the audio clock.
+
+## Measured on a Pixel 9 (GrapheneOS, Android 16)
+
+- Sound: output clock 48000 ± 1 frames/s, so 40.000 Hz; 0 underruns.
+- Light: 120.18 fps, 0 late frames; phase step error mean −0.01 ms, SD 0.2 ms; actual presentation times (SurfaceFlinger) match the expected ones within 0.04 ms.
+- Vibration (haptic audio): envelope at 40.00 Hz, pulse depth ~0.8, lag vs audio stable within ±0.35 ms per 5 s.
+- Vibration (vibrator waveform fallback): peak near 38.2 Hz, pulse depth < 0.1, i.e. not a usable 40 Hz.
+- Android mutes app vibration that is running when the screen turns off; the service recreates the track 0.5 s after screen-off, and vibration continues.

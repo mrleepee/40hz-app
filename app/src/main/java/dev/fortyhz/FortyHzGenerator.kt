@@ -18,6 +18,12 @@ class FortyHzGenerator(val sampleRate: Int = 48_000, val stimHz: Int = 40) {
     @Volatile var mode: Mode = Mode.AM
     @Volatile var carrierHz: Double = 440.0
 
+    /**
+     * Haptic carrier, cycles per 40 Hz period. 4 -> 160 Hz. Measured with the accelerometer on a
+     * Pixel 9 (LRA resonance 133 Hz), 160 Hz gave the strongest buzz with ~0.8 pulse depth at 40 Hz.
+     */
+    var hapticCyclesPerPeriod = 4
+
     /** Frames generated so far. */
     var frame: Long = 0
         private set
@@ -28,19 +34,22 @@ class FortyHzGenerator(val sampleRate: Int = 48_000, val stimHz: Int = 40) {
     private val clickLen = sampleRate / 1000
     private val click = FloatArray(clickLen) { i -> sin(2 * PI * i / clickLen).toFloat() }
 
-    /** Position in the current 40 Hz cycle, in frames within [0, sampleRate) scaled units. */
+    /** Position in the current 40 Hz cycle, in units of 1/sampleRate of a cycle. */
     private fun cyclePos(f: Long): Long = (f * stimHz) % sampleRate
 
-    /** Fill [out] with [frames] mono samples. */
-    fun fill(out: FloatArray, frames: Int = out.size) {
+    /**
+     * Fill [audio] (and [haptic] if given) with [frames] mono samples each.
+     * The haptic signal is a burst of [hapticCyclesPerPeriod]/2 carrier cycles during the
+     * first half of every 40 Hz period, so it starts and ends at zero.
+     */
+    fun fill(audio: FloatArray, frames: Int = audio.size, haptic: FloatArray? = null) {
         val m = mode
         val fc = carrierHz / sampleRate
         for (i in 0 until frames) {
             val pos = cyclePos(frame)
-            out[i] = when (m) {
+            audio[i] = when (m) {
                 Mode.CLICK -> {
-                    // index of this frame within the cycle, in frames
-                    val idx = (pos / stimHz).toInt()
+                    val idx = (pos / stimHz).toInt() // frame index within the cycle
                     if (idx < clickLen) click[idx] else 0f
                 }
                 Mode.AM -> {
@@ -50,6 +59,10 @@ class FortyHzGenerator(val sampleRate: Int = 48_000, val stimHz: Int = 40) {
                     if (carrierPhase >= 1.0) carrierPhase -= 1.0
                     (env * s).toFloat()
                 }
+            }
+            if (haptic != null) {
+                val p = pos.toDouble() / sampleRate
+                haptic[i] = if (p < 0.5) sin(2 * PI * hapticCyclesPerPeriod * p).toFloat() else 0f
             }
             frame++
         }
