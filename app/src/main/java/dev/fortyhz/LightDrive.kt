@@ -5,7 +5,7 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 
-enum class LightMode { FLASH, STROBE, SWAP, GENTLE }
+enum class LightMode { MAX, FLASH, STROBE, SWAP, GENTLE }
 
 /**
  * Colour pairs in the painter's (RYB) sense. A colours the upward shapes, B the downward ones.
@@ -41,7 +41,8 @@ object LightDrive {
         return if (p < 1.0 / 3) 1.0 else 0.0
     }
 
-    fun levelFor(mode: LightMode, phase: Double) = if (mode == LightMode.STROBE) strobe(phase) else level(phase)
+    fun levelFor(mode: LightMode, phase: Double) =
+        if (mode == LightMode.STROBE || mode == LightMode.MAX) strobe(phase) else level(phase)
 
     fun toLinear(c: Int): Double { val v = c / 255.0; return if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4) }
     fun toSrgb(l: Double): Int {
@@ -78,6 +79,20 @@ object LightDrive {
         return Lin.of(hsvToArgb(palette.hueA + d, 0.92f, 1f)) to Lin.of(hsvToArgb(palette.hueB + d, 0.92f, 1f))
     }
 
+    /**
+     * Colours for Max mode: the screen is flooded with [field] and the yantra drawn in [figure].
+     * Fully saturated, full value. Red is kept out of a full-field strobe (red flicker is the most
+     * seizure-provoking colour), so Red/Green floods green and draws the figure in deep sky blue.
+     */
+    fun maxColours(palette: Palette, seconds: Double): Pair<Lin, Lin> {
+        val d = palette.drift * sin(2 * PI * seconds / 60).toFloat()
+        val (field, figure) = when (palette) {
+            Palette.RED_GREEN -> palette.hueB to 200f
+            else -> palette.hueA to palette.hueB
+        }
+        return Lin.of(hsvToArgb(field + d, 1f, 1f)) to Lin.of(hsvToArgb(figure + d, 1f, 1f))
+    }
+
     /** Scale the brighter of two colours down so both have the same luminance. */
     fun equalise(a: Lin, b: Lin): Pair<Lin, Lin> {
         val la = a.luminance; val lb = b.luminance
@@ -91,6 +106,8 @@ object LightDrive {
     fun frameColours(mode: LightMode, a: Lin, b: Lin, level: Double): Pair<Lin, Lin> = when (mode) {
         // luminance flicker: whole pattern between full and 4 % brightness
         LightMode.FLASH -> { val k = 0.04 + 0.96 * level; a.scale(k) to b.scale(k) }
+        // Max: hard 0/1 like strobe (the full-field drawing is in YantraView)
+        LightMode.MAX -> a.scale(level) to b.scale(level)
         // same, but the level is a hard 0/1 (see [strobe])
         LightMode.STROBE -> { val k = 0.02 + 0.98 * level; a.scale(k) to b.scale(k) }
         // colour swap: A and B exchange places every half cycle

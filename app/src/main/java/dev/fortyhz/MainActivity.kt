@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("fortyhz", MODE_PRIVATE) }
     private var debugExtras = Bundle()
     private var testAck = false
+    private var lightDebug = Bundle()
     /** The photosensitivity warning is shown once; acceptance is one persisted flag, never reset. */
     private val warningAccepted get() = testAck || prefs.getBoolean(PREF_ACK, false)
     private val ui = Handler(Looper.getMainLooper())
@@ -53,7 +54,7 @@ class MainActivity : Activity() {
     private val mode get() = if (modeGroup.checkedRadioButtonId == R_CLICK) "click" else "am"
     private val carrier get() = (carrierMin + carrierBar.progress).toDouble()
     private val volume get() = volumeBar.progress / 100f
-    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_STROBE -> "strobe"; R_SWAP -> "swap"; R_GENTLE -> "gentle"; else -> "flash" }
+    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_MAX -> "max"; R_FLASH -> "flash"; R_STROBE -> "strobe"; R_SWAP -> "swap"; R_GENTLE -> "gentle"; else -> "max" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,10 +82,11 @@ class MainActivity : Activity() {
         if (i.hasExtra("vibe")) vibeSw.isChecked = i.getBooleanExtra("vibe", false)
         if (i.hasExtra("light")) lightSw.isChecked = i.getBooleanExtra("light", false)
         i.getStringExtra("palette")?.let { k -> paletteGroup.check(PALETTE_IDS[Palette.of(k).ordinal]) }
-        i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
+        i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "max" -> R_MAX; "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
         // adb-only test hook: skip the warning for this launch only; never written to prefs,
         // so automated runs don't change what the phone's owner has or hasn't accepted.
         if (i.getBooleanExtra("ackwarning", false)) testAck = true
+        lightDebug = Bundle().apply { if (i.hasExtra("freezephase")) putFloat("freezephase", i.getFloatExtra("freezephase", 0f)) }
         debugExtras = Bundle().apply {
             putBoolean(ToneService.EXTRA_FORCE_WAVEFORM, i.getBooleanExtra("forcewave", false))
             putBoolean(ToneService.EXTRA_PROBE, i.getBooleanExtra("probe", false))
@@ -131,7 +133,8 @@ class MainActivity : Activity() {
     private fun openLightScreen() {
         startActivity(Intent(this, LightActivity::class.java)
             .putExtra(LightActivity.EXTRA_LIGHT_MODE, lightMode)
-            .putExtra(LightActivity.EXTRA_MAX_BRIGHTNESS, maxBright.isChecked))
+            .putExtra(LightActivity.EXTRA_MAX_BRIGHTNESS, maxBright.isChecked)
+            .putExtras(lightDebug))
     }
 
     private fun showWarning(onAccept: () -> Unit) {
@@ -184,13 +187,14 @@ class MainActivity : Activity() {
         }
         lightModeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
+            addView(RadioButton(this@MainActivity).apply { id = R_MAX; text = "Max" })
             addView(RadioButton(this@MainActivity).apply { id = R_FLASH; text = "Flash" })
             addView(RadioButton(this@MainActivity).apply { id = R_STROBE; text = "Strobe" })
             addView(RadioButton(this@MainActivity).apply { id = R_SWAP; text = "Swap" })
             addView(RadioButton(this@MainActivity).apply { id = R_GENTLE; text = "Gentle" })
-            check(R_FLASH)
+            check(R_MAX)
         }
-        root.addView(lightModeGroup)
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(lightModeGroup) })
         paletteGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
             val saved = Palette.of(prefs.getString(LightActivity.PREF_PALETTE, null))
@@ -203,7 +207,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString(LightActivity.PREF_PALETTE, p.key).apply()
             }
         }
-        root.addView(paletteGroup)
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(paletteGroup) })
         maxBright = CheckBox(this).apply { text = "Max brightness during light"; isChecked = true; visibility = View.GONE }
         root.addView(maxBright)
 
@@ -272,6 +276,7 @@ class MainActivity : Activity() {
     companion object {
         private val R_AM = View.generateViewId()
         private val R_CLICK = View.generateViewId()
+        private val R_MAX = View.generateViewId()
         private val R_FLASH = View.generateViewId()
         private val R_STROBE = View.generateViewId()
         private val R_SWAP = View.generateViewId()

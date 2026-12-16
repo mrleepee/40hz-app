@@ -96,6 +96,7 @@ class YantraView(ctx: Context) : View(ctx) {
         val phase = drawPhase
         lastPhase = phase
         val level = LightDrive.levelFor(mode, phase)
+        if (mode == LightMode.MAX) { drawMax(canvas, t, level > 0.5); return }
 
         val (baseA, baseB) = LightDrive.baseColours(palette, t) // complementary pair, slow hue drift
         val (a, b) = LightDrive.frameColours(mode, baseA, baseB, level)
@@ -147,6 +148,46 @@ class YantraView(ctx: Context) : View(ctx) {
         for (p in down) { canvas.drawPath(p, fill); canvas.drawPath(p, stroke) }
 
         fill.color = ca; canvas.drawCircle(0f, 0f, 0.035f, fill) // bindu
+        canvas.restore()
+    }
+
+    /**
+     * Max mode: on the one "on" frame per cycle the whole screen is flooded with the palette's
+     * field colour and the yantra is drawn over it in the complementary colour; the two "off"
+     * frames are black. Maximum luminance, full modulation depth and the whole visual field.
+     */
+    private fun drawMax(canvas: Canvas, t: Double, on: Boolean) {
+        if (!on) { canvas.drawColor(Color.BLACK); return }
+        val (field, figure) = LightDrive.maxColours(palette, t)
+        val cf = figure.argb()
+        canvas.drawColor(field.argb())
+        val cx = width / 2f; val cy = height / 2f
+        val unit = min(width, height) / 2f * 0.96f
+        val dp = resources.displayMetrics.density
+
+        // thin outward ripples in the figure colour, so the field stays dominant
+        aura.strokeWidth = 2f * dp; aura.color = cf
+        val spacing = unit * 0.16f
+        val drift = ((t / 7.0) % 1.0).toFloat() * spacing
+        val maxR = sqrt(cx * cx + cy * cy)
+        var rr = unit * 1.02f + drift
+        while (rr < maxR) { canvas.drawCircle(cx, cy, rr, aura); rr += spacing }
+
+        canvas.save()
+        canvas.translate(cx, cy)
+        val breathe = 1f + 0.02f * sin(2 * PI * t / 9).toFloat()
+        canvas.scale(unit * breathe, unit * breathe)
+        stroke.strokeWidth = 4f * dp / unit
+        stroke.color = cf
+        canvas.drawPath(bhupura, stroke)
+        canvas.rotate((t * 2.0).toFloat())
+        canvas.drawCircle(0f, 0f, 0.85f, stroke)
+        canvas.save(); canvas.rotate((t * 6).toFloat()); canvas.drawPath(lotus16, stroke); canvas.restore()
+        canvas.save(); canvas.rotate((-t * 9).toFloat()); canvas.drawPath(lotus8, stroke); canvas.restore()
+        canvas.drawCircle(0f, 0f, 0.52f, stroke)
+        for (p in up) canvas.drawPath(p, stroke)
+        for (p in down) canvas.drawPath(p, stroke)
+        fill.color = cf; canvas.drawCircle(0f, 0f, 0.04f, fill) // bindu
         canvas.restore()
     }
 }

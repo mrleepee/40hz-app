@@ -30,10 +30,14 @@ import kotlin.math.sqrt
 class LightActivity : Activity() {
 
     companion object {
-        const val EXTRA_LIGHT_MODE = "lightmode" // flash | strobe | swap | gentle
+        const val EXTRA_LIGHT_MODE = "lightmode" // max | flash | strobe | swap | gentle
+        const val EXTRA_FREEZE_PHASE = "freezephase" // debug: draw this phase on every frame
         const val EXTRA_MAX_BRIGHTNESS = "maxbright"
         const val PREF_PALETTE = "palette"
-        fun parseMode(s: String?) = when (s) { "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP; "gentle" -> LightMode.GENTLE; else -> LightMode.FLASH }
+        fun parseMode(s: String?) = when (s) {
+            "flash" -> LightMode.FLASH; "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP
+            "gentle" -> LightMode.GENTLE; else -> LightMode.MAX
+        }
     }
 
     private lateinit var yantra: YantraView
@@ -42,6 +46,7 @@ class LightActivity : Activity() {
     private val choreographer by lazy { Choreographer.getInstance() }
     private var active = false
     private var targetHz = 120f
+    private val freezePhase by lazy { intent.getFloatExtra(EXTRA_FREEZE_PHASE, -1f).toDouble() }
     private var framesPerCycle = 0      // > 0 when the display grid is master
     private var gridT0 = 0L
     private var gridPeriod = 0.0        // ns, refined from presentation times
@@ -64,7 +69,8 @@ class LightActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.also { lp ->
-            if (intent.getBooleanExtra(EXTRA_MAX_BRIGHTNESS, true)) lp.screenBrightness = 1f
+            if (intent.getBooleanExtra(EXTRA_MAX_BRIGHTNESS, true) ||
+                parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE)) == LightMode.MAX) lp.screenBrightness = 1f
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             // Prefer a mode whose refresh rate is a multiple of 40 Hz, highest first.
             val modes = display.supportedModes.filter { it.physicalWidth == display.mode.physicalWidth }
@@ -97,6 +103,7 @@ class LightActivity : Activity() {
             text = "Mode: ${yantra.mode.name.lowercase()}"
             setOnClickListener {
                 yantra.mode = LightMode.entries[(yantra.mode.ordinal + 1) % LightMode.entries.size]
+                if (yantra.mode == LightMode.MAX) window.attributes = window.attributes.also { it.screenBrightness = 1f }
                 text = "Mode: ${yantra.mode.name.lowercase()}"
             }
         }
@@ -149,7 +156,8 @@ class LightActivity : Activity() {
                 framesPerCycle = 0; StimClock.display = null
             }
             val present = data.preferredFrameTimeline.expectedPresentationTimeNanos
-            val phase = if (framesPerCycle > 0) gridPhase(present) else StimClock.phaseAt(present)
+            var phase = if (framesPerCycle > 0) gridPhase(present) else StimClock.phaseAt(present)
+            if (freezePhase >= 0) phase = freezePhase
             yantra.frame(present, phase)
             record(data.frameTimeNanos, present)
             if (framesPerCycle > 0) checkPattern(LightDrive.levelFor(yantra.mode, phase))

@@ -37,3 +37,19 @@ class PaletteTest {
         assertEquals(Palette.ORANGE_BLUE, Palette.of(null))
     }
 }
+
+class MaxModeTest {
+    @Test fun maxIsOneFrameOnTwoOff() {
+        assertEquals(listOf(1.0, 0.0, 0.0), (0 until 3).map { LightDrive.levelFor(LightMode.MAX, it / 3.0) })
+    }
+
+    @Test fun maxFieldIsBrightAndRedGreenAvoidsRed() {
+        for (p in Palette.entries) for (t in listOf(0.0, 15.0, 45.0)) {
+            val (field, figure) = LightDrive.maxColours(p, t)
+            assertTrue("$p field bright", field.luminance > 0.15)
+            if (p == Palette.RED_GREEN) {
+                for (c in listOf(field, figure)) assertTrue("$p no red-dominant colour", c.r < maxOf(c.g, c.b))
+            }
+        }
+    }
+}
