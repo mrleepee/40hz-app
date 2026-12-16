@@ -39,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var lightModeGroup: RadioGroup
     private lateinit var maxBright: CheckBox
     private lateinit var paletteGroup: RadioGroup
+    private lateinit var depthBox: CheckBox
+    private lateinit var depthAmountGroup: RadioGroup
+    private lateinit var depthSpeedGroup: RadioGroup
     private lateinit var openLight: Button
     private val prefs by lazy { getSharedPreferences("fortyhz", MODE_PRIVATE) }
     private var debugExtras = Bundle()
@@ -184,6 +187,9 @@ class MainActivity : Activity() {
             lightModeGroup.visibility = if (on) View.VISIBLE else View.GONE
             maxBright.visibility = lightModeGroup.visibility
             paletteGroup.visibility = lightModeGroup.visibility
+            depthBox.visibility = lightModeGroup.visibility
+            depthAmountGroup.visibility = if (on && depthBox.isChecked) View.VISIBLE else View.GONE
+            depthSpeedGroup.visibility = depthAmountGroup.visibility
         }
         lightModeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
@@ -196,10 +202,10 @@ class MainActivity : Activity() {
         }
         root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(lightModeGroup) })
         paletteGroup = RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL; visibility = View.GONE
+            orientation = RadioGroup.HORIZONTAL; visibility = View.GONE; isSaveEnabled = false
             val saved = Palette.of(prefs.getString(LightActivity.PREF_PALETTE, null))
             Palette.entries.forEach { p ->
-                addView(RadioButton(this@MainActivity).apply { id = PALETTE_IDS[p.ordinal]; text = p.label.replace(" / ", "/") })
+                addView(RadioButton(this@MainActivity).apply { id = PALETTE_IDS[p.ordinal]; text = p.label.replace(" / ", "/"); isSaveEnabled = false })
             }
             check(PALETTE_IDS[saved.ordinal])
             setOnCheckedChangeListener { _, id ->
@@ -208,6 +214,29 @@ class MainActivity : Activity() {
             }
         }
         root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(paletteGroup) })
+        // Stereokinetic 3D depth: on/off, amount and orbit speed, all remembered
+        fun steps(prefKey: String, labels: Array<String>, ids: List<Int>, prefix: String) = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL; visibility = View.GONE; isSaveEnabled = false
+            addView(TextView(this@MainActivity).apply { text = prefix; setPadding(0, 0, px(8), 0) })
+            labels.forEachIndexed { i, l -> addView(RadioButton(this@MainActivity).apply { id = ids[i]; text = l; isSaveEnabled = false }) }
+            check(ids[prefs.getInt(prefKey, 1).coerceIn(0, 2)])
+            setOnCheckedChangeListener { _, id -> prefs.edit().putInt(prefKey, ids.indexOf(id)).apply() }
+        }
+        depthBox = CheckBox(this).apply {
+            text = "3D depth (stereokinetic motion)"; visibility = View.GONE
+            isSaveEnabled = false // prefs are the source of truth; restored view state must not overwrite them
+            isChecked = prefs.getBoolean(LightActivity.PREF_DEPTH_ON, true)
+            setOnCheckedChangeListener { _, on ->
+                prefs.edit().putBoolean(LightActivity.PREF_DEPTH_ON, on).apply()
+                depthAmountGroup.visibility = if (on) View.VISIBLE else View.GONE
+                depthSpeedGroup.visibility = depthAmountGroup.visibility
+            }
+        }
+        root.addView(depthBox)
+        depthAmountGroup = steps(LightActivity.PREF_DEPTH_AMOUNT, LightActivity.AMOUNT_LABELS, DEPTH_AMOUNT_IDS, "Depth")
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(depthAmountGroup) })
+        depthSpeedGroup = steps(LightActivity.PREF_DEPTH_SPEED, LightActivity.SPEED_LABELS, DEPTH_SPEED_IDS, "Orbit")
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(depthSpeedGroup) })
         maxBright = CheckBox(this).apply { text = "Max brightness during light"; isChecked = true; visibility = View.GONE }
         root.addView(maxBright)
 
@@ -282,6 +311,8 @@ class MainActivity : Activity() {
         private val R_SWAP = View.generateViewId()
         private val R_GENTLE = View.generateViewId()
         private val PALETTE_IDS = Palette.entries.map { View.generateViewId() }
+        private val DEPTH_AMOUNT_IDS = List(3) { View.generateViewId() }
+        private val DEPTH_SPEED_IDS = List(3) { View.generateViewId() }
         private const val PREF_ACK = "seizure_warning_accepted"
     }
 }

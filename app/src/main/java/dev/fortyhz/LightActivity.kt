@@ -34,6 +34,13 @@ class LightActivity : Activity() {
         const val EXTRA_FREEZE_PHASE = "freezephase" // debug: draw this phase on every frame
         const val EXTRA_MAX_BRIGHTNESS = "maxbright"
         const val PREF_PALETTE = "palette"
+        const val PREF_DEPTH_ON = "depth_on"
+        const val PREF_DEPTH_AMOUNT = "depth_amount" // 0..2
+        const val PREF_DEPTH_SPEED = "depth_speed"   // 0..2
+        val DEPTH_AMOUNTS = floatArrayOf(0.06f, 0.10f, 0.15f)  // bindu offset, fraction of yantra radius
+        val DEPTH_SPEEDS = floatArrayOf(0.15f, 0.3f, 0.5f)     // orbit revolutions per second
+        val AMOUNT_LABELS = arrayOf("Low", "Medium", "High")
+        val SPEED_LABELS = arrayOf("Slow", "Medium", "Fast")
         fun parseMode(s: String?) = when (s) {
             "flash" -> LightMode.FLASH; "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP
             "gentle" -> LightMode.GENTLE; else -> LightMode.MAX
@@ -88,6 +95,37 @@ class LightActivity : Activity() {
             mode = parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE))
             palette = Palette.of(prefs.getString(PREF_PALETTE, null))
         }
+        fun applyDepth() {
+            yantra.depthOn = prefs.getBoolean(PREF_DEPTH_ON, true)
+            yantra.depthAmount = DEPTH_AMOUNTS[prefs.getInt(PREF_DEPTH_AMOUNT, 1).coerceIn(0, 2)]
+            yantra.depthSpeed = DEPTH_SPEEDS[prefs.getInt(PREF_DEPTH_SPEED, 1).coerceIn(0, 2)]
+        }
+        applyDepth()
+        fun depthLabel() = if (!prefs.getBoolean(PREF_DEPTH_ON, true)) "3D depth: off"
+            else "3D depth: " + AMOUNT_LABELS[prefs.getInt(PREF_DEPTH_AMOUNT, 1).coerceIn(0, 2)]
+        val depthBtn = Button(this).apply {
+            text = depthLabel()
+            // cycles off -> low -> medium -> high -> off
+            setOnClickListener {
+                val on = prefs.getBoolean(PREF_DEPTH_ON, true)
+                val amt = prefs.getInt(PREF_DEPTH_AMOUNT, 1)
+                val e = prefs.edit()
+                when {
+                    !on -> e.putBoolean(PREF_DEPTH_ON, true).putInt(PREF_DEPTH_AMOUNT, 0)
+                    amt >= 2 -> e.putBoolean(PREF_DEPTH_ON, false)
+                    else -> e.putInt(PREF_DEPTH_AMOUNT, amt + 1)
+                }
+                e.apply(); applyDepth(); text = depthLabel()
+            }
+        }
+        val speedBtn = Button(this).apply {
+            text = "Orbit: " + SPEED_LABELS[prefs.getInt(PREF_DEPTH_SPEED, 1).coerceIn(0, 2)]
+            setOnClickListener {
+                val v = (prefs.getInt(PREF_DEPTH_SPEED, 1) + 1) % 3
+                prefs.edit().putInt(PREF_DEPTH_SPEED, v).apply(); applyDepth()
+                text = "Orbit: " + SPEED_LABELS[v]
+            }
+        }
         if (Build.VERSION.SDK_INT >= 35) yantra.requestedFrameRate = targetHz
 
         info = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER }
@@ -115,7 +153,7 @@ class LightActivity : Activity() {
         overlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setBackgroundColor(0xCC000000.toInt()); setPadding(48, 48, 48, 48)
-            addView(info); addView(modeBtn); addView(paletteBtn); addView(close); addView(stop)
+            addView(info); addView(modeBtn); addView(paletteBtn); addView(depthBtn); addView(speedBtn); addView(close); addView(stop)
             visibility = android.view.View.GONE
         }
         val root = FrameLayout(this)

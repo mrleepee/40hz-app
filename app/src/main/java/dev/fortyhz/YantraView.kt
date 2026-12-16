@@ -91,11 +91,35 @@ class YantraView(ctx: Context) : View(ctx) {
         bhupura.close()
     }
 
+    /**
+     * Stereokinetic depth (Musatti, Duchamp's Rotoreliefs): each layer is shifted off-centre in
+     * proportion to its depth (outer frame 0, bindu 1) and the shift vector orbits the centre.
+     * Layers translate round the orbit without turning, so the flat pattern reads as a cone or
+     * tunnel. [depthAmount] is the bindu's offset as a fraction of the yantra radius; [depthSpeed]
+     * is orbit revolutions per second. Both are far below 40 Hz and don't touch the flicker.
+     */
+    var depthOn = true
+    var depthAmount = 0.10f
+    var depthSpeed = 0.3f
+    private var ox = 0f // orbit offset for depth 1, in yantra units
+    private var oy = 0f
+
+    private inline fun layer(canvas: Canvas, depth: Float, draw: () -> Unit) {
+        canvas.save(); canvas.translate(ox * depth, oy * depth); draw(); canvas.restore()
+    }
+
+    private fun updateOrbit(t: Double) {
+        if (!depthOn) { ox = 0f; oy = 0f; return }
+        val th = 2 * PI * depthSpeed * t
+        ox = (depthAmount * cos(th)).toFloat(); oy = (depthAmount * sin(th)).toFloat()
+    }
+
     override fun onDraw(canvas: Canvas) {
         val t = (presentNanos - t0) / 1e9
         val phase = drawPhase
         lastPhase = phase
         val level = LightDrive.levelFor(mode, phase)
+        updateOrbit(t)
         if (mode == LightMode.MAX) { drawMax(canvas, t, level > 0.5); return }
 
         val (baseA, baseB) = LightDrive.baseColours(palette, t) // complementary pair, slow hue drift
@@ -118,7 +142,7 @@ class YantraView(ctx: Context) : View(ctx) {
             if (rr > unit * 1.0f) {
                 val fade = (1.0 - 0.6 * (rr - unit) / (maxR - unit)).coerceIn(0.2, 1.0) * 0.6
                 aura.color = (if (k % 2 == 0) a else b).scale(fade).argb()
-                canvas.drawCircle(cx, cy, rr, aura)
+                drawRing(canvas, cx, cy, rr, unit, maxR)
             }
             rr += spacing; k++
         }
@@ -128,27 +152,34 @@ class YantraView(ctx: Context) : View(ctx) {
         val breathe = 1f + 0.035f * sin(2 * PI * t / 9).toFloat()
         canvas.scale(unit * breathe, unit * breathe)
         stroke.strokeWidth = 2.5f * dp / unit
-        stroke.color = cb; canvas.drawPath(bhupura, stroke) // gated square stays upright
-        canvas.rotate((t * 2.0).toFloat()) // the rest turns once every 3 minutes
-        stroke.color = ca
-        canvas.drawCircle(0f, 0f, 0.84f, stroke); canvas.drawCircle(0f, 0f, 0.86f, stroke)
-
-        canvas.save(); canvas.rotate((t * 6).toFloat())
-        fill.color = a.argb(70); canvas.drawPath(lotus16, fill); stroke.color = ca; canvas.drawPath(lotus16, stroke)
-        canvas.restore()
-        canvas.save(); canvas.rotate((-t * 9).toFloat())
-        fill.color = b.argb(80); canvas.drawPath(lotus8, fill); stroke.color = cb; canvas.drawPath(lotus8, stroke)
-        canvas.restore()
-
-        stroke.color = cb; canvas.drawCircle(0f, 0f, 0.52f, stroke)
-
+        val spin = if (depthOn) 0.0 else 1.0 // own rotation off in depth mode: layers must not turn
+        layer(canvas, 0.1f) { stroke.color = cb; canvas.drawPath(bhupura, stroke) }
+        canvas.rotate((t * 2.0 * spin).toFloat())
+        layer(canvas, 0.2f) { stroke.color = ca; canvas.drawCircle(0f, 0f, 0.84f, stroke); canvas.drawCircle(0f, 0f, 0.86f, stroke) }
+        layer(canvas, 0.35f) {
+            canvas.rotate((t * 6 * spin).toFloat())
+            fill.color = a.argb(70); canvas.drawPath(lotus16, fill); stroke.color = ca; canvas.drawPath(lotus16, stroke)
+        }
+        layer(canvas, 0.5f) {
+            canvas.rotate((-t * 9 * spin).toFloat())
+            fill.color = b.argb(80); canvas.drawPath(lotus8, fill); stroke.color = cb; canvas.drawPath(lotus8, stroke)
+        }
+        layer(canvas, 0.6f) { stroke.color = cb; canvas.drawCircle(0f, 0f, 0.52f, stroke) }
         fill.color = a.argb(60); stroke.color = ca
-        for (p in up) { canvas.drawPath(p, fill); canvas.drawPath(p, stroke) }
+        up.forEachIndexed { i, p -> layer(canvas, triDepth(i, up.size)) { canvas.drawPath(p, fill); canvas.drawPath(p, stroke) } }
         fill.color = b.argb(60); stroke.color = cb
-        for (p in down) { canvas.drawPath(p, fill); canvas.drawPath(p, stroke) }
-
-        fill.color = ca; canvas.drawCircle(0f, 0f, 0.035f, fill) // bindu
+        down.forEachIndexed { i, p -> layer(canvas, triDepth(i, down.size)) { canvas.drawPath(p, fill); canvas.drawPath(p, stroke) } }
+        layer(canvas, 1f) { fill.color = ca; canvas.drawCircle(0f, 0f, 0.035f, fill) } // bindu
         canvas.restore()
+    }
+
+    /** Triangles are listed largest first; smaller ones sit deeper. */
+    private fun triDepth(i: Int, n: Int) = 0.65f + 0.3f * i / maxOf(1, n - 1)
+
+    /** Aura ring of radius [r] px: outer rings are nearer (less offset), rings near the yantra deeper. */
+    private fun drawRing(canvas: Canvas, cx: Float, cy: Float, r: Float, unit: Float, maxR: Float) {
+        val depth = 0.1f - 0.4f * ((r - unit) / (maxR - unit)).coerceIn(0f, 1f)
+        canvas.drawCircle(cx + ox * depth * unit, cy + oy * depth * unit, r, aura)
     }
 
     /**
@@ -171,7 +202,7 @@ class YantraView(ctx: Context) : View(ctx) {
         val drift = ((t / 7.0) % 1.0).toFloat() * spacing
         val maxR = sqrt(cx * cx + cy * cy)
         var rr = unit * 1.02f + drift
-        while (rr < maxR) { canvas.drawCircle(cx, cy, rr, aura); rr += spacing }
+        while (rr < maxR) { drawRing(canvas, cx, cy, rr, unit, maxR); rr += spacing }
 
         canvas.save()
         canvas.translate(cx, cy)
@@ -179,15 +210,17 @@ class YantraView(ctx: Context) : View(ctx) {
         canvas.scale(unit * breathe, unit * breathe)
         stroke.strokeWidth = 4f * dp / unit
         stroke.color = cf
-        canvas.drawPath(bhupura, stroke)
-        canvas.rotate((t * 2.0).toFloat())
-        canvas.drawCircle(0f, 0f, 0.85f, stroke)
-        canvas.save(); canvas.rotate((t * 6).toFloat()); canvas.drawPath(lotus16, stroke); canvas.restore()
-        canvas.save(); canvas.rotate((-t * 9).toFloat()); canvas.drawPath(lotus8, stroke); canvas.restore()
-        canvas.drawCircle(0f, 0f, 0.52f, stroke)
-        for (p in up) canvas.drawPath(p, stroke)
-        for (p in down) canvas.drawPath(p, stroke)
-        fill.color = cf; canvas.drawCircle(0f, 0f, 0.04f, fill) // bindu
+        val spin = if (depthOn) 0.0 else 1.0
+        layer(canvas, 0.1f) { canvas.drawPath(bhupura, stroke) }
+        canvas.rotate((t * 2.0 * spin).toFloat())
+        layer(canvas, 0.2f) { canvas.drawCircle(0f, 0f, 0.85f, stroke) }
+        layer(canvas, 0.35f) { canvas.rotate((t * 6 * spin).toFloat()); canvas.drawPath(lotus16, stroke) }
+        layer(canvas, 0.5f) { canvas.rotate((-t * 9 * spin).toFloat()); canvas.drawPath(lotus8, stroke) }
+        layer(canvas, 0.6f) { canvas.drawCircle(0f, 0f, 0.52f, stroke) }
+        up.forEachIndexed { i, p -> layer(canvas, triDepth(i, up.size)) { canvas.drawPath(p, stroke) } }
+        down.forEachIndexed { i, p -> layer(canvas, triDepth(i, down.size)) { canvas.drawPath(p, stroke) } }
+        fill.color = cf
+        layer(canvas, 1f) { canvas.drawCircle(0f, 0f, 0.04f, fill) } // bindu
         canvas.restore()
     }
 }
