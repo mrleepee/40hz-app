@@ -44,11 +44,6 @@ class MainActivity : Activity() {
     private lateinit var depthSpeedGroup: RadioGroup
     private lateinit var openLight: Button
     private val prefs by lazy { getSharedPreferences("fortyhz", MODE_PRIVATE) }
-    private var debugExtras = Bundle()
-    private var testAck = false
-    private var lightDebug = Bundle()
-    /** The photosensitivity warning is shown once; acceptance is one persisted flag, never reset. */
-    private val warningAccepted get() = testAck || prefs.getBoolean(PREF_ACK, false)
     private val ui = Handler(Looper.getMainLooper())
 
     private val carrierMin = 400
@@ -57,7 +52,7 @@ class MainActivity : Activity() {
     private val mode get() = if (modeGroup.checkedRadioButtonId == R_CLICK) "click" else "am"
     private val carrier get() = (carrierMin + carrierBar.progress).toDouble()
     private val volume get() = volumeBar.progress / 100f
-    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_MAX -> "max"; R_FLASH -> "flash"; R_STROBE -> "strobe"; R_SWAP -> "swap"; R_GENTLE -> "gentle"; else -> "max" }
+    private val lightMode get() = when (lightModeGroup.checkedRadioButtonId) { R_MAX -> "max"; R_FLASH -> "flash"; R_STROBE -> "strobe"; R_SWAP -> "swap"; else -> "gentle" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,36 +61,6 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
         }
-        handleAutostart(intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleAutostart(intent)
-    }
-
-    /** For testing over adb: am start -n dev.fortyhz/.MainActivity --ez autostart true --es mode am --ef minutes 1 */
-    private fun handleAutostart(i: Intent?) {
-        if (i?.getBooleanExtra("autostart", false) != true) return
-        i.getStringExtra("mode")?.let { modeGroup.check(if (it == "click") R_CLICK else R_AM) }
-        if (i.hasExtra("carrier")) carrierBar.progress = i.getIntExtra("carrier", 440) - carrierMin
-        if (i.hasExtra("minutes")) minutesField.setText(i.getFloatExtra("minutes", 30f).toString())
-        if (i.hasExtra("volume")) volumeBar.progress = i.getIntExtra("volume", 50)
-        if (i.hasExtra("sound")) soundSw.isChecked = i.getBooleanExtra("sound", true)
-        if (i.hasExtra("vibe")) vibeSw.isChecked = i.getBooleanExtra("vibe", false)
-        if (i.hasExtra("light")) lightSw.isChecked = i.getBooleanExtra("light", false)
-        i.getStringExtra("palette")?.let { k -> paletteGroup.check(PALETTE_IDS[Palette.of(k).ordinal]) }
-        i.getStringExtra("lightmode")?.let { lightModeGroup.check(when (it) { "max" -> R_MAX; "strobe" -> R_STROBE; "swap" -> R_SWAP; "gentle" -> R_GENTLE; else -> R_FLASH }) }
-        // adb-only test hook: skip the warning for this launch only; never written to prefs,
-        // so automated runs don't change what the phone's owner has or hasn't accepted.
-        if (i.getBooleanExtra("ackwarning", false)) testAck = true
-        lightDebug = Bundle().apply { if (i.hasExtra("freezephase")) putFloat("freezephase", i.getFloatExtra("freezephase", 0f)) }
-        debugExtras = Bundle().apply {
-            putBoolean(ToneService.EXTRA_FORCE_WAVEFORM, i.getBooleanExtra("forcewave", false))
-            putBoolean(ToneService.EXTRA_PROBE, i.getBooleanExtra("probe", false))
-            if (i.hasExtra("hapticcycles")) putInt("hapticcycles", i.getIntExtra("hapticcycles", 3))
-        }
-        if (!ToneService.running) start()
     }
 
     override fun onResume() { super.onResume(); tick.run() }
@@ -119,7 +84,11 @@ class MainActivity : Activity() {
 
     private fun start() {
         if (!soundSw.isChecked && !lightSw.isChecked && !vibeSw.isChecked) { status.text = "Turn on sound, light or vibration"; return }
-        if (lightSw.isChecked && !warningAccepted) { showWarning { start() }; return }
+        val includeLight = lightSw.isChecked
+        SessionSafety.withConsent(includeLight, ::showWarning) { startConfirmed(includeLight) }
+    }
+
+    private fun startConfirmed(includeLight: Boolean) {
         val minutes = minutesField.text.toString().toDoubleOrNull()?.takeIf { it > 0 } ?: 30.0
         startForegroundService(ToneService.intent(this, ToneService.ACTION_START)
             .putExtra(ToneService.EXTRA_MODE, mode)
@@ -127,17 +96,14 @@ class MainActivity : Activity() {
             .putExtra(ToneService.EXTRA_VOLUME, volume)
             .putExtra(ToneService.EXTRA_MINUTES, minutes)
             .putExtra(ToneService.EXTRA_SOUND, soundSw.isChecked)
-            .putExtra(ToneService.EXTRA_VIBE, vibeSw.isChecked)
-            .putExtras(debugExtras))
-        debugExtras = Bundle()
-        if (lightSw.isChecked) openLightScreen()
+            .putExtra(ToneService.EXTRA_VIBE, vibeSw.isChecked))
+        if (includeLight) openLightScreen()
     }
 
     private fun openLightScreen() {
         startActivity(Intent(this, LightActivity::class.java)
             .putExtra(LightActivity.EXTRA_LIGHT_MODE, lightMode)
-            .putExtra(LightActivity.EXTRA_MAX_BRIGHTNESS, maxBright.isChecked)
-            .putExtras(lightDebug))
+            .putExtra(LightActivity.EXTRA_MAX_BRIGHTNESS, maxBright.isChecked))
     }
 
     private fun showWarning(onAccept: () -> Unit) {
@@ -149,7 +115,7 @@ class MainActivity : Activity() {
                 "migraines triggered by light. Flashing red is the most likely colour to provoke a seizure, so take " +
                 "extra care with the Red/Green palette. Stop at once if you feel dizzy, sick, notice twitching, altered vision " +
                 "or disorientation.\n\nUse it in a lit room, at arm's length, and don't stare at it for long at first.")
-            .setPositiveButton("I understand") { _, _ -> prefs.edit().putBoolean(PREF_ACK, true).apply(); onAccept() }
+            .setPositiveButton("I understand") { _, _ -> onAccept() }
             .setNegativeButton("Cancel") { _, _ -> lightSw.isChecked = false }
             .setCancelable(false)
             .show()
@@ -183,7 +149,6 @@ class MainActivity : Activity() {
         vibeSw = sw("Vibration", false).also { root.addView(it); it.setOnCheckedChangeListener { _, _ -> pushUpdate() } }
         lightSw = sw("Light (screen)", false).also { root.addView(it) }
         lightSw.setOnCheckedChangeListener { _, on ->
-            if (on && !warningAccepted) showWarning { }
             lightModeGroup.visibility = if (on) View.VISIBLE else View.GONE
             maxBright.visibility = lightModeGroup.visibility
             paletteGroup.visibility = lightModeGroup.visibility
@@ -198,7 +163,7 @@ class MainActivity : Activity() {
             addView(RadioButton(this@MainActivity).apply { id = R_STROBE; text = "Strobe" })
             addView(RadioButton(this@MainActivity).apply { id = R_SWAP; text = "Swap" })
             addView(RadioButton(this@MainActivity).apply { id = R_GENTLE; text = "Gentle" })
-            check(R_MAX)
+            check(R_GENTLE)
         }
         root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(lightModeGroup) })
         paletteGroup = RadioGroup(this).apply {
@@ -237,7 +202,7 @@ class MainActivity : Activity() {
         root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(depthAmountGroup) })
         depthSpeedGroup = steps(LightActivity.PREF_DEPTH_SPEED, LightActivity.SPEED_LABELS, DEPTH_SPEED_IDS, "Orbit")
         root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(depthSpeedGroup) })
-        maxBright = CheckBox(this).apply { text = "Max brightness during light"; isChecked = true; visibility = View.GONE }
+        maxBright = CheckBox(this).apply { text = "Max brightness during light"; isChecked = false; visibility = View.GONE }
         root.addView(maxBright)
 
         root.addView(label("Sound"))
@@ -277,7 +242,9 @@ class MainActivity : Activity() {
         }
         root.addView(startStop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(72)).apply { topMargin = px(24) })
 
-        openLight = Button(this).apply { text = "Show light"; visibility = View.GONE; setOnClickListener { openLightScreen() } }
+        openLight = Button(this).apply { text = "Show light"; visibility = View.GONE; setOnClickListener {
+            SessionSafety.withConsent(true, ::showWarning) { if (ToneService.running) openLightScreen() }
+        } }
         root.addView(openLight)
         status = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setPadding(0, px(16), 0, 0) }
         root.addView(status)
@@ -313,6 +280,5 @@ class MainActivity : Activity() {
         private val PALETTE_IDS = Palette.entries.map { View.generateViewId() }
         private val DEPTH_AMOUNT_IDS = List(3) { View.generateViewId() }
         private val DEPTH_SPEED_IDS = List(3) { View.generateViewId() }
-        private const val PREF_ACK = "seizure_warning_accepted"
     }
 }

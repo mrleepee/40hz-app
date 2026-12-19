@@ -31,7 +31,6 @@ class LightActivity : Activity() {
 
     companion object {
         const val EXTRA_LIGHT_MODE = "lightmode" // max | flash | strobe | swap | gentle
-        const val EXTRA_FREEZE_PHASE = "freezephase" // debug: draw this phase on every frame
         const val EXTRA_MAX_BRIGHTNESS = "maxbright"
         const val PREF_PALETTE = "palette"
         const val PREF_DEPTH_ON = "depth_on"
@@ -43,7 +42,7 @@ class LightActivity : Activity() {
         val SPEED_LABELS = arrayOf("Slow", "Medium", "Fast")
         fun parseMode(s: String?) = when (s) {
             "flash" -> LightMode.FLASH; "strobe" -> LightMode.STROBE; "swap" -> LightMode.SWAP
-            "gentle" -> LightMode.GENTLE; else -> LightMode.MAX
+            "max" -> LightMode.MAX; else -> LightMode.GENTLE
         }
     }
 
@@ -51,9 +50,9 @@ class LightActivity : Activity() {
     private lateinit var overlay: LinearLayout
     private lateinit var info: TextView
     private val choreographer by lazy { Choreographer.getInstance() }
+    private val stopGate = StopGate()
     private var active = false
     private var targetHz = 120f
-    private val freezePhase by lazy { intent.getFloatExtra(EXTRA_FREEZE_PHASE, -1f).toDouble() }
     private var framesPerCycle = 0      // > 0 when the display grid is master
     private var gridT0 = 0L
     private var gridPeriod = 0.0        // ns, refined from presentation times
@@ -76,8 +75,7 @@ class LightActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.also { lp ->
-            if (intent.getBooleanExtra(EXTRA_MAX_BRIGHTNESS, true) ||
-                parseMode(intent.getStringExtra(EXTRA_LIGHT_MODE)) == LightMode.MAX) lp.screenBrightness = 1f
+            lp.screenBrightness = SessionSafety.brightness(intent.getBooleanExtra(EXTRA_MAX_BRIGHTNESS, false))
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             // Prefer a mode whose refresh rate is a multiple of 40 Hz, highest first.
             val modes = display.supportedModes.filter { it.physicalWidth == display.mode.physicalWidth }
@@ -141,19 +139,36 @@ class LightActivity : Activity() {
             text = "Mode: ${yantra.mode.name.lowercase()}"
             setOnClickListener {
                 yantra.mode = LightMode.entries[(yantra.mode.ordinal + 1) % LightMode.entries.size]
-                if (yantra.mode == LightMode.MAX) window.attributes = window.attributes.also { it.screenBrightness = 1f }
                 text = "Mode: ${yantra.mode.name.lowercase()}"
             }
         }
         val stop = Button(this).apply {
             text = "Stop session"
-            setOnClickListener { startService(ToneService.intent(this@LightActivity, ToneService.ACTION_STOP)); finish() }
+            setOnClickListener {
+                stopGate.stop(
+                    blank = {
+                        active = false
+                        choreographer.removeVsyncCallback(vsync)
+                        StimClock.display = null
+                        yantra.visibility = android.view.View.INVISIBLE
+                        this@LightActivity.overlay.visibility = android.view.View.GONE
+                    },
+                    stopPlayback = {
+                        val command = ToneService.intent(this@LightActivity, ToneService.ACTION_STOP)
+                        try { startService(command) } catch (_: IllegalStateException) {
+                            // If starting a command is restricted, service teardown also requests stop.
+                            stopService(command)
+                        }
+                    },
+                    close = { finish() }
+                )
+            }
         }
         val close = Button(this).apply { text = "Close light"; setOnClickListener { finish() } }
         overlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setBackgroundColor(0xCC000000.toInt()); setPadding(48, 48, 48, 48)
-            addView(info); addView(modeBtn); addView(paletteBtn); addView(depthBtn); addView(speedBtn); addView(close); addView(stop)
+            addView(info); addView(modeBtn); addView(paletteBtn); addView(depthBtn); addView(speedBtn); addView(close)
             visibility = android.view.View.GONE
         }
         val root = FrameLayout(this)
@@ -163,7 +178,17 @@ class LightActivity : Activity() {
         yantra.setOnClickListener {
             overlay.visibility = if (overlay.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
         }
-        setContentView(root)
+        // Stop stays outside the settings overlay and never covers or flashes with its canvas.
+        root.setBackgroundColor(Color.BLACK)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            fitsSystemWindows = true
+            addView(root, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(column)
         window.insetsController?.let {
             it.hide(WindowInsets.Type.systemBars())
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -172,6 +197,7 @@ class LightActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (stopGate.stopped) return
         active = true
         gridT0 = 0L; refPattern = null; cycleLen = 0
         statStart = 0L; lastFrameTime = 0L
@@ -194,8 +220,7 @@ class LightActivity : Activity() {
                 framesPerCycle = 0; StimClock.display = null
             }
             val present = data.preferredFrameTimeline.expectedPresentationTimeNanos
-            var phase = if (framesPerCycle > 0) gridPhase(present) else StimClock.phaseAt(present)
-            if (freezePhase >= 0) phase = freezePhase
+            val phase = if (framesPerCycle > 0) gridPhase(present) else StimClock.phaseAt(present)
             yantra.frame(present, phase)
             record(data.frameTimeNanos, present)
             if (framesPerCycle > 0) checkPattern(LightDrive.levelFor(yantra.mode, phase))

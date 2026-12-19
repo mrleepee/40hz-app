@@ -7,7 +7,7 @@ Android app (Kotlin, no external deps) for 40 Hz sensory stimulation: sound, lig
 - Plays from a foreground service, so sound and vibration keep going with the screen off. Session timer defaults to 30 min.
 - While the light screen shows at 120 Hz, the display's vsync grid is the master clock: every 40 Hz cycle is the same 3 frames and the audio (and haptics) phase-lock to it. The panel runs slightly fast (120.2-120.3 Hz measured), so the stimulus is then ~40.06-40.1 Hz; with the light closed the audio is exactly 40.000 Hz.
 - Phase 0 of each cycle is the peak for every output: AM envelope maximum, click, centre of the haptic burst, brightest frame.
-- Light: full-screen yantra (interlocking triangles, lotus rings, gated square, outward ripples) in a complementary palette: orange/blue, purple/yellow or red/green, chosen on the main screen or the tap menu and remembered. Optional stereokinetic 3D depth (on by default): each layer is offset in proportion to its depth (frame 0, bindu 1) and the offset orbits the centre at 0.15/0.3/0.5 rev/s with 6/10/15 % of the yantra radius, layers translating without turning, so the flat yantra reads as a cone or tunnel. Requests 120 Hz so one 40 Hz cycle is exactly 3 frames. Each frame draws the 40 Hz phase that the audio clock will be at when that frame reaches the screen (Choreographer expected presentation time). Modes: max (default: one frame per cycle floods the whole screen with saturated colour at full brightness, yantra drawn in the complement, two frames black; Red/Green floods green with a sky-blue figure to keep red out of a full-field strobe), flash (smooth luminance pulse), strobe (1 frame on, 2 off), swap (orange/blue exchange), gentle (luminance-matched orange/blue). A photosensitivity warning must be accepted before light is first used.
+- Light: full-screen yantra (interlocking triangles, lotus rings, gated square, outward ripples) in a complementary palette: orange/blue, purple/yellow or red/green, chosen on the main screen or the tap menu and remembered. Optional stereokinetic 3D depth (on by default): each layer is offset in proportion to its depth (frame 0, bindu 1) and the offset orbits the centre at 0.15/0.3/0.5 rev/s with 6/10/15 % of the yantra radius, layers translating without turning, so the flat yantra reads as a cone or tunnel. Requests 120 Hz so one 40 Hz cycle is exactly 3 frames. Each frame draws the 40 Hz phase that the audio clock will be at when that frame reaches the screen (Choreographer expected presentation time). Modes: max (one frame per cycle floods the whole screen with saturated colour at full brightness, yantra drawn in the complement, two frames black; Red/Green floods green with a sky-blue figure to keep red out of a full-field strobe), flash (smooth luminance pulse), strobe (1 frame on, 2 off), swap (orange/blue exchange), gentle (luminance-matched orange/blue). Light is off by default. Opening it requires fresh confirmation. Gentle is preselected and full brightness is opt-in. The Stop session button is always visible.
 - Vibration: haptic-coupled audio (a haptic channel in the same AudioTrack), so it is sample-locked to the sound: 12.5 ms bursts of 160 Hz every 25 ms. Falls back to a vibrator waveform on phones without haptic playback (not truly 40 Hz on the Pixel 9; see below).
 
 ## Build and install
@@ -17,18 +17,9 @@ Android app (Kotlin, no external deps) for 40 Hz sensory stimulation: sound, lig
 ~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Timing check on the device
+## Off-device regression checks
 
-```bash
-adb shell am start -n dev.fortyhz/.MainActivity --ez autostart true --es mode am --ef minutes 1.0 --ei volume 20
-adb logcat -s FortyHz
-```
-
-Extra test flags for that intent: `--ez sound true|false --ez vibe true|false --ez light true|false --es lightmode max|flash|strobe|swap|gentle --es palette orange_blue|purple_yellow|red_green --ez probe true` (accelerometer measurement of the vibration) `--ez forcewave true` (use the vibrator-waveform fallback) `--ez ackwarning true` (accept the photosensitivity warning for yourself).
-
-The `timing:` lines report the rate at which the output actually consumes frames (from `AudioTrack.getTimestamp`) and the resulting stimulation frequency.
-
-`light:` lines give the display rate, frame intervals and how far each frame's 40 Hz phase step deviates from exactly 1/3 cycle. `vibe probe:` lines give the vibration's 40 Hz pulse depth, its frequency and its lag behind the audio clock.
+Run `./gradlew --offline :app:testDebugUnitTest :app:compileReleaseKotlin` on the development machine. The launcher accepts no automation or warning-override controls. Unit tests simulate user decisions and stop dispatch without displaying any effect. The historical physical-device results below are not a validation of this build.
 
 ## Measured on a Pixel 9 (GrapheneOS, Android 16)
 
